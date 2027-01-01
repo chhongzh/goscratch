@@ -3,8 +3,10 @@ module github.com/chhongzh/goscratch
 go 1.27.1
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/dave/jennifer v1.7.1
 	github.com/hajimehoshi/ebiten/v2 v2.10.7
+	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/spf13/cobra v1.10.2
 	github.com/srwiley/oksvg v0.1.0
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592

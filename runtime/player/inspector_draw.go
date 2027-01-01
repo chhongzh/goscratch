@@ -42,6 +42,9 @@ func (player *game) drawInspector(dst *ebiten.Image) {
 	player.debugLabel(dst, state, right-76, top+7, 74, debugAccent)
 	mouse := image.Pt(ebiten.CursorPosition())
 	for index, label := range labels {
+		if panel.lockPlayback && index <= debugRestart {
+			continue
+		}
 		bounds := panel.rect(index)
 		fill, ink := debugBar, debugInk
 		if !panel.enabled(index, world) {

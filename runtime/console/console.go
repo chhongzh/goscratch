@@ -62,7 +62,7 @@ func run(project *rt.Project, input io.Reader, output io.Writer) error {
 	}
 	world.OnAsk = func(_ *rt.Target, text string) { write(text) }
 	world.GreenFlag()
-	ticker := time.NewTicker(time.Second / rt.TicksPerSecond)
+	ticker := time.NewTicker(time.Second / time.Duration(world.TickRate))
 	defer ticker.Stop()
 	done := make(chan struct{})
 	defer close(done)

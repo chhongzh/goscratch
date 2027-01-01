@@ -6,7 +6,7 @@ import (
 	"syscall/js"
 )
 
-const saveKeyPrefix = "scratch-go:save:"
+const saveKeyPrefix = "goscratch:save:"
 
 func init() {
 	browserReadSave = readLocalSave

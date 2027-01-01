@@ -1,6 +1,7 @@
 package pen
 
 import (
+	"context"
 	"image/color"
 	"math"
 
@@ -15,45 +16,45 @@ func state(thread *rt.Thread) *rt.PenState {
 	return pen
 }
 
-func Clear(thread *rt.Thread) rt.Value {
+func Clear(_ context.Context, thread *rt.Thread) error {
 	if clearPen := thread.World.OnClearPen; clearPen != nil {
 		clearPen()
 	}
-	return rt.Value{}
+	return nil
 }
 
-func Stamp(thread *rt.Thread) rt.Value {
+func Stamp(_ context.Context, thread *rt.Thread) error {
 	if stamp := thread.World.OnStamp; stamp != nil {
 		stamp(thread.Self)
 	}
-	return rt.Value{}
+	return nil
 }
 
-func Down(thread *rt.Thread) rt.Value {
+func Down(_ context.Context, thread *rt.Thread) error {
 	pen := state(thread)
 	if !pen.Down && thread.World.OnPen != nil {
 		self := thread.Self
 		thread.World.OnPen(self.X, self.Y, self.X, self.Y, *pen)
 	}
 	pen.Down = true
-	return rt.Value{}
+	return nil
 }
 
-func Up(thread *rt.Thread) rt.Value {
+func Up(_ context.Context, thread *rt.Thread) error {
 	thread.Self.Pen.Down = false
-	return rt.Value{}
+	return nil
 }
 
-func SetSize(thread *rt.Thread, size rt.Value) rt.Value {
+func SetSize(_ context.Context, thread *rt.Thread, size rt.Value) error {
 	state(thread).Size = min(1200, max(1, size.Number()))
-	return rt.Value{}
+	return nil
 }
 
-func ChangeSize(thread *rt.Thread, delta rt.Value) rt.Value {
-	return SetSize(thread, rt.Num(state(thread).Size+delta.Number()))
+func ChangeSize(ctx context.Context, thread *rt.Thread, delta rt.Value) error {
+	return SetSize(ctx, thread, rt.Num(state(thread).Size+delta.Number()))
 }
 
-func SetColor(thread *rt.Thread, value rt.Value) rt.Value {
+func SetColor(_ context.Context, thread *rt.Thread, value rt.Value) error {
 	pen := state(thread)
 	pen.Color = value.Color()
 	red, green, blue := float64(pen.Color.R), float64(pen.Color.G), float64(pen.Color.B)
@@ -72,18 +73,18 @@ func SetColor(thread *rt.Thread, value rt.Value) rt.Value {
 		}
 		pen.Hue = rt.Mod(pen.Hue, 6) * 100 / 6
 	}
-	return rt.Value{}
+	return nil
 }
 
-func SetParam(thread *rt.Thread, param, value rt.Value) rt.Value {
+func SetParam(_ context.Context, thread *rt.Thread, param, value rt.Value) error {
 	return setParam(state(thread), param.String(), value.Number(), false)
 }
 
-func ChangeParam(thread *rt.Thread, param, value rt.Value) rt.Value {
+func ChangeParam(_ context.Context, thread *rt.Thread, param, value rt.Value) error {
 	return setParam(state(thread), param.String(), value.Number(), true)
 }
 
-func setParam(pen *rt.PenState, param string, value float64, relative bool) rt.Value {
+func setParam(pen *rt.PenState, param string, value float64, relative bool) error {
 	adjust := func(current float64) float64 {
 		if relative {
 			return value + current
@@ -100,9 +101,9 @@ func setParam(pen *rt.PenState, param string, value float64, relative bool) rt.V
 	case "transparency":
 		transparency := min(100, max(0, adjust(100-float64(pen.Color.A)*100/255)))
 		pen.Color.A = uint8(math.Round((100 - transparency) * 255 / 100))
-		return rt.Value{}
+		return nil
 	default:
-		return rt.Value{}
+		return nil
 	}
 	channel := func(offset float64) uint8 {
 		sector := math.Mod(offset+pen.Hue*6/100, 6)
@@ -110,5 +111,5 @@ func setParam(pen *rt.PenState, param string, value float64, relative bool) rt.V
 		return uint8(math.Round(255 * pen.Brightness / 100 * (1 - fraction*pen.Saturation/100)))
 	}
 	pen.Color.R, pen.Color.G, pen.Color.B = channel(5), channel(3), channel(1)
-	return rt.Value{}
+	return nil
 }

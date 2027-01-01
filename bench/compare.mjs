@@ -74,7 +74,7 @@ try {
     writeFileSync(entry, runner);
     writeFileSync(overlay, JSON.stringify({ Replace: { 'main.go': entry } }));
     const output = execFileSync('go', ['run', '.', 'run', work, '--runtime', root,
-        '--headless', '--single-entry', '--', '-overlay', overlay], { cwd: root, encoding: 'utf8' });
+        '--', '-overlay', overlay], { cwd: root, encoding: 'utf8' });
     const native = output.trim().split('\n').map(line => {
         const [value, ns] = line.trim().split(/\s+/).map(Number);
         return { value, ns };

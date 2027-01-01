@@ -90,6 +90,7 @@ type blockData struct {
 
 type mutationData struct {
 	ProcCode         string
+	Return           json.RawMessage
 	ArgumentIDs      json.RawMessage
 	ArgumentNames    json.RawMessage
 	ArgumentDefaults json.RawMessage

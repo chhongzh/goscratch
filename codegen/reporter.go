@@ -36,6 +36,8 @@ func (block node) reporter() expression {
 		return block.input(key).number(block.build)
 	}
 	switch block.Opcode {
+	case "procedures_call":
+		return block.callProcedure(true)
 	case "math_number", "math_integer", "math_positive_number", "math_whole_number", "math_angle":
 		return block.scalarField("NUM")
 	case "data_variable":
@@ -137,8 +139,13 @@ func (block node) reporter() expression {
 	case "sensing_of":
 		return dynamic(threadCall("Property", jen.Lit(block.field("PROPERTY")), block.input("OBJECT").text()))
 	default:
-		if native, exists := block.build.natives[block.Opcode]; exists && native.Reporter {
-			return dynamic(block.nativeCall(native))
+		if native, exists := block.build.natives[block.Opcode]; exists {
+			if native.Boolean {
+				return boolExpr(block.nativeCall(native))
+			}
+			if native.Reporter {
+				return dynamic(block.nativeCall(native))
+			}
 		}
 		block.fail("unsupported reporter opcode %q", block.Opcode)
 		return literal("")

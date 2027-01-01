@@ -1,14 +1,15 @@
 package player
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
 	"io/fs"
-	"os"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	rt "github.com/chhongzh/goscratch/runtime"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -23,52 +24,62 @@ const (
 )
 
 type game struct {
-	world        *rt.World
-	warn         warningHandler
-	assets       fs.FS
-	stage        *ebiten.Image
-	samples      []byte
-	penLayer     *ebiten.Image
-	costumes     map[string]*costumeImage
-	colorShader  *ebiten.Shader
-	drawOrder    []*rt.Target
-	lists        []listView
-	variables    []variableView
-	slider       *variableView
-	pressedKeys  []ebiten.Key
-	previousKeys map[string]bool
-	voices       soundBank
-	controls     bool
-	focus        int
-	face         text.Face
-	monitorFace  text.Face
-	question     answerField
-	debug        inspector
-	stagePress   bool
-	drag         *rt.Target
-	dragOffsetX  float64
-	dragOffsetY  float64
+	logger        *zap.Logger
+	fault         faultPanel
+	frameInterval time.Duration
+	ctx           context.Context
+	nextFrame     time.Time
+	world         *rt.World
+	warn          warningHandler
+	assets        fs.FS
+	stage         *ebiten.Image
+	samples       []byte
+	penLayer      *ebiten.Image
+	costumes      map[string]*costumeImage
+	colorShader   *ebiten.Shader
+	drawOrder     []*rt.Target
+	lists         []listView
+	variables     []variableView
+	slider        *variableView
+	pressedKeys   []ebiten.Key
+	previousKeys  map[string]bool
+	voices        soundBank
+	controls      bool
+	focus         int
+	face          text.Face
+	monitorFace   text.Face
+	question      answerField
+	debug         inspector
+	stagePress    bool
+	drag          *rt.Target
+	dragOffsetX   float64
+	dragOffsetY   float64
 }
 
 type warningHandler func(message, asset string, err error)
 
 func Run(project *rt.Project, assets fs.FS) error {
+	return RunContext(context.Background(), project, assets)
+}
+
+func RunContext(ctx context.Context, project *rt.Project, assets fs.FS) error {
+	return run(ctx, project, assets, buildInfo("", ""))
+}
+
+func run(ctx context.Context, project *rt.Project, assets fs.FS, info programInfo) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if project == nil {
 		return fmt.Errorf("play project: nil project")
 	}
-	logger, err := zap.NewProduction()
+	logger, err := zap.NewProduction(zap.Fields(zap.String("process", "goscratch")))
 	if err != nil {
 		return fmt.Errorf("initialize player logger: %w", err)
 	}
 	defer logger.Sync()
+	logger.Info("powered by goscratch", zap.String("version", info.Engine), zap.String("sdk", info.SDK), zap.String("built", info.Built), zap.String("vcs", info.Revision))
 	warn := func(message, asset string, err error) {
-		if os.Getenv("GOSCRATCH_CLI") == "1" {
-			if asset != "" {
-				message += fmt.Sprintf(" %q", asset)
-			}
-			fmt.Fprintf(os.Stderr, "goscratch: warning: %s: %v\n", message, err)
-			return
-		}
 		logger.Warn(message, zap.String("asset", asset), zap.Error(err))
 	}
 
@@ -80,8 +91,13 @@ func Run(project *rt.Project, assets fs.FS) error {
 	if err != nil {
 		return fmt.Errorf("compile costume shader: %w", err)
 	}
-	world := rt.New(project)
+	world := rt.NewContext(ctx, project)
+	world.OnCloudError = func(err error) { logger.Warn("cloud.disconnected", zap.Error(err)) }
+	logger.Info("player.start", zap.String("platform", runtime.GOOS+"/"+runtime.GOARCH), zap.Bool("debug", project.Debug), zap.Bool("controls", project.Controls), zap.Int("tickRate", world.TickRate), zap.Int("maxFPS", project.MaxFPS))
+	defer func() { logger.Info("player.exit", zap.Int64("frame", world.Stats().Frame)) }()
 	player := &game{
+		logger:       logger,
+		ctx:          ctx,
 		world:        world,
 		warn:         warn,
 		assets:       assets,
@@ -96,6 +112,7 @@ func Run(project *rt.Project, assets fs.FS) error {
 		monitorFace:  monitorFace,
 	}
 	defer player.question.field.Blur()
+	player.debug.lockPlayback = !project.Controls
 	defer player.voices.stop()
 	defer world.Close()
 	player.initPen()
@@ -110,7 +127,10 @@ func Run(project *rt.Project, assets fs.FS) error {
 	world.OnPause = player.voices.pause
 	switch runtime.GOOS {
 	case "linux", "windows", "darwin", "freebsd", "netbsd":
-		world.OnTitle = ebiten.SetWindowTitle
+		world.OnTitle = func(title string) {
+			ebiten.SetWindowTitle(title)
+			logger.Debug("window.title", zap.String("title", title))
+		}
 		world.OnWindow = ebiten.SetWindowSize
 		world.OnFullscreen = ebiten.SetFullscreen
 	}
@@ -122,29 +142,44 @@ func Run(project *rt.Project, assets fs.FS) error {
 		}
 	}
 
-	title := "Scratch"
-	if world.Stage != nil && world.Stage.Name != "" && world.Stage.Name != "Stage" {
+	title := project.Title
+	if title == "" {
 		title = world.Stage.Name
+		if title == "" || title == "Stage" {
+			title = "Scratch"
+		}
 	}
 	width, height := player.Layout(0, 0)
 	ebiten.SetWindowSize(width, height)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 	ebiten.SetWindowTitle(title)
-	ebiten.SetTPS(rt.TicksPerSecond)
+	ebiten.SetTPS(world.TickRate)
+	ebiten.SetVsyncEnabled(project.MaxFPS == 0)
+	if project.MaxFPS > 0 {
+		player.frameInterval = time.Second / time.Duration(project.MaxFPS)
+	}
 	if project.Debug {
 		player.toggleInspector()
 	}
 	world.GreenFlag()
+	logger.Info("player.ready", zap.String("title", title), zap.Bool("inspector", player.debug.open), zap.Int("targets", len(world.Targets)), zap.Bool("vsync", ebiten.IsVsyncEnabled()))
 	return ebiten.RunGameWithOptions(player, &ebiten.RunGameOptions{SingleThread: true})
 }
 
 func (player *game) Layout(width, height int) (int, int) {
+	if player.world.Failure != nil {
+		return min(1200, max(320, width)), min(1000, max(280, height))
+	}
 	return player.debug.layout(width, height, stageHeight+player.stageTop())
 }
 
 func (player *game) Update() error {
-	if player.world.Exited {
+	defer player.world.Recover()
+	if player.world.Exited || player.ctx.Err() != nil {
 		return ebiten.Termination
+	}
+	if player.world.Failure != nil {
+		return player.updateFailure()
 	}
 	mouseX, mouseY := ebiten.CursorPosition()
 	pressed := inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft)
@@ -195,6 +230,15 @@ func (player *game) drawScene(exclude *rt.Target) []*rt.Target {
 }
 
 func (player *game) Draw(screen *ebiten.Image) {
+	defer player.world.Recover()
+	if player.frameInterval > 0 {
+		time.Sleep(time.Until(player.nextFrame))
+		player.nextFrame = time.Now().Add(player.frameInterval)
+	}
+	if player.world.Failure != nil {
+		player.drawFailure(screen)
+		return
+	}
 	order := player.drawScene(nil)
 	player.drawSpeech(order)
 	player.drawLists()

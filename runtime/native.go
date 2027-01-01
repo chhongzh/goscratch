@@ -11,6 +11,9 @@ import (
 
 func (thread *Thread) nativeResult(status, result string) {
 	self := thread.Self
+	if thread.World.controller != nil {
+		self = thread.World.controller
+	}
 	if slot := self.StatusSlot - 1; slot >= 0 && slot < len(self.Vars) {
 		self.Vars[slot] = Str(status)
 	}
@@ -19,14 +22,19 @@ func (thread *Thread) nativeResult(status, result string) {
 	}
 }
 
-func (thread *Thread) NativePlatform() {
-	if thread.isController() {
-		thread.nativeResult("ok", runtime.GOOS+"/"+runtime.GOARCH)
+func (thread *Thread) GetIsCompiled() bool { return true }
+
+func (thread *Thread) NativePlatform() Value {
+	if !thread.canCallNative() {
+		return Str("")
 	}
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	thread.nativeResult("ok", platform)
+	return Str(platform)
 }
 
 func (thread *Thread) NativeTitle(value Value) {
-	if !thread.isController() {
+	if !thread.canCallNative() {
 		return
 	}
 	title := value.String()
@@ -42,7 +50,7 @@ func (thread *Thread) NativeTitle(value Value) {
 }
 
 func (thread *Thread) NativeWindow(width, height Value) {
-	if !thread.isController() {
+	if !thread.canCallNative() {
 		return
 	}
 	wide, high := math.Round(width.Number()), math.Round(height.Number())
@@ -58,7 +66,7 @@ func (thread *Thread) NativeWindow(width, height Value) {
 }
 
 func (thread *Thread) NativeFullscreen(enabled bool) {
-	if !thread.isController() {
+	if !thread.canCallNative() {
 		return
 	}
 	if thread.World.OnFullscreen == nil {
@@ -70,7 +78,7 @@ func (thread *Thread) NativeFullscreen(enabled bool) {
 }
 
 func (thread *Thread) NativeSave(value Value) {
-	if !thread.isController() {
+	if !thread.canCallNative() {
 		return
 	}
 	if thread.World.storageID == "" {
@@ -84,13 +92,13 @@ func (thread *Thread) NativeSave(value Value) {
 	thread.nativeResult("ok", "")
 }
 
-func (thread *Thread) NativeLoad() {
-	if !thread.isController() {
-		return
+func (thread *Thread) NativeLoad() Value {
+	if !thread.canCallNative() {
+		return Str("")
 	}
 	if thread.World.storageID == "" {
 		thread.nativeResult("disabled", "")
-		return
+		return Str("")
 	}
 	text, err := readSave(thread.World.storageID)
 	switch {
@@ -100,5 +108,7 @@ func (thread *Thread) NativeLoad() {
 		thread.nativeResult("error", "")
 	default:
 		thread.nativeResult("ok", text)
+		return Str(text)
 	}
+	return Str("")
 }

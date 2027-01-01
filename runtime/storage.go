@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-const saveDirectory = "scratch-go"
+const saveDirectory = "goscratch"
 const maxSaveBytes = 64 * 1024
 
 var (

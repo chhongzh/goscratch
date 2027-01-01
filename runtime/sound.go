@@ -26,7 +26,7 @@ func (thread *Thread) play(sound Sound, wait bool) {
 	world := thread.World
 	if world.OnSound == nil {
 		if wait && sound.Rate > 0 && sound.SampleCount > 0 {
-			end := thread.frame() + framesFor(float64(sound.SampleCount)/(float64(sound.Rate)*math.Exp2(thread.Self.Pitch/120)))
+			end := thread.frame() + thread.framesFor(float64(sound.SampleCount)/(float64(sound.Rate)*math.Exp2(thread.Self.Pitch/120)))
 			thread.playing = func() bool { return thread.frame() < end }
 			thread.soundGeneration = world.soundGeneration
 			thread.suspend()

@@ -19,6 +19,9 @@ type argument struct {
 
 type procedure struct {
 	name      string
+	code      string
+	stub      *stub
+	returns   bool
 	target    *compileTarget
 	start     string
 	warp      bool
@@ -52,14 +55,7 @@ func (target *compileTarget) collectProcedures(owners map[string]string) error {
 		if err != nil {
 			return fmt.Errorf("procedure %q: %w", code, err)
 		}
-		if _, reserved := controlMethod(code); reserved {
-			if !target.controller {
-				return fmt.Errorf("procedure %q is reserved for the control sprite", code)
-			}
-			if definition.Next != "" || len(definition.wires) != 1 || (wire.active.block != "" && wire.shadow.block != "") {
-				return fmt.Errorf("reserved procedure %q must have an empty definition", code)
-			}
-		}
+		proc.code = code
 		proc.name = "procedure" + strconv.Itoa(target.index) + "_" + strconv.Itoa(index)
 		proc.target = target
 		proc.start = definition.Next
@@ -67,26 +63,10 @@ func (target *compileTarget) collectProcedures(owners map[string]string) error {
 	}
 	for _, id := range blocks.order {
 		block := blocks.byID[id]
-		code := block.Mutation.ProcCode
-		_, reserved := controlMethod(code)
 		if block.Opcode == "procedures_prototype" {
 			owner := blocks.byID[owners[id]]
 			if owner == nil || owner.Opcode != "procedures_definition" || owner.wires["custom_block"].value().block != id {
 				return fmt.Errorf("procedure prototype %q is not linked to a definition", id)
-			}
-		}
-		if !reserved {
-			continue
-		}
-		if !target.controller {
-			return fmt.Errorf("procedure %q is reserved for the control sprite (block %q)", code, id)
-		}
-		if block.Opcode == "procedures_call" {
-			if target.procedures[code] == nil {
-				return fmt.Errorf("reserved procedure call %q requires the imported definition", code)
-			}
-			if err := validateCall(block, target.procedures[code]); err != nil {
-				return fmt.Errorf("reserved procedure call %q: %w", code, err)
 			}
 		}
 	}
@@ -206,6 +186,9 @@ func parseWarp(raw json.RawMessage) (bool, error) {
 }
 
 func validateCall(block *blockData, proc *procedure) error {
+	if proc.stub != nil && len(proc.args) != 0 && isNull(block.Mutation.ArgumentIDs) {
+		return fmt.Errorf("missing stub argument IDs")
+	}
 	if !isNull(block.Mutation.ArgumentIDs) {
 		ids, err := mutationArray[string](block.Mutation.ArgumentIDs)
 		if err != nil || len(ids) != len(proc.args) {
@@ -221,8 +204,7 @@ func validateCall(block *blockData, proc *procedure) error {
 		if !slices.ContainsFunc(proc.args, func(arg argument) bool { return arg.id == key }) {
 			wire := block.wires[key]
 			shadow := wire.shadow.literal
-			_, reserved := controlMethod(block.Mutation.ProcCode)
-			if !reserved && wire.active == (inputValue{}) && wire.shadow.block == "" &&
+			if proc.stub == nil && wire.active == (inputValue{}) && wire.shadow.block == "" &&
 				(shadow == nil || shadow.kind == 10 && shadow.value == "") {
 				continue
 			}
@@ -232,29 +214,71 @@ func validateCall(block *blockData, proc *procedure) error {
 	return nil
 }
 
-func (block node) callProcedure() jen.Code {
+// TurboWarp records the output shape on each call, not on its prototype.
+func (block node) callProcedure(reporter bool) expression {
 	code := block.Mutation.ProcCode
 	proc := block.target.procedures[code]
 	if proc == nil {
-		block.fail("missing definition for procedure %q", code)
-		return jen.Empty()
+		proc = block.build.stubs[stubCode(code)]
+	}
+	if proc == nil {
+		block.fail("missing definition for procedure %q (for native calls import the build-stub sprite)", code)
+		return literal("")
 	}
 	if err := validateCall(block.blockData, proc); err != nil {
-		block.fail("%v", err)
-		return jen.Empty()
+		block.fail("procedure %q: %v", code, err)
+		return literal("")
 	}
-	if method, reserved := controlMethod(code); reserved {
-		arguments := make([]jen.Code, 0, len(proc.args))
-		for _, arg := range proc.args {
-			input := block.input(arg.id)
-			if arg.boolean {
-				arguments = append(arguments, input.boolean())
-			} else {
-				arguments = append(arguments, input.value())
-			}
+	shape := string(block.Mutation.Return)
+	switch shape {
+	case "", "null", `"0"`, "0":
+		shape = ""
+	case `"1"`, "1":
+		shape = "1"
+	case `"2"`, "2":
+		shape = "2"
+	default:
+		block.fail("invalid TurboWarp return shape %q", shape)
+		return literal("")
+	}
+	if entry := proc.stub; entry != nil {
+		if reporter && entry.shape == "" {
+			block.fail("%q is a command, not a reporter", code)
+			return literal("")
 		}
-		return threadCall(method, arguments...)
+		if shape != "" && shape != entry.shape {
+			block.fail("wrong reporter shape for stub %q", code)
+			return literal("")
+		}
+		var call *jen.Statement
+		if entry.native != nil {
+			keys := make([]string, len(proc.args))
+			for index, arg := range proc.args {
+				keys[index] = arg.id
+			}
+			call = block.nativeCallWithKeys(*entry.native, keys)
+		} else {
+			switch entry.method {
+			case "NativeStart", "NativePause", "NativeResume", "NativeStop", "NativeExit":
+				block.control = true
+			}
+			arguments := make([]jen.Code, 0, len(proc.args))
+			for _, arg := range proc.args {
+				input := block.input(arg.id)
+				if arg.boolean {
+					arguments = append(arguments, input.boolean())
+				} else {
+					arguments = append(arguments, input.value())
+				}
+			}
+			call = threadCall(entry.method, arguments...)
+		}
+		if entry.shape == "2" {
+			return boolExpr(call)
+		}
+		return dynamic(call)
 	}
+	proc.returns = proc.returns || reporter
 	if !proc.needed {
 		proc.needed = true
 		block.build.procedures = append(block.build.procedures, proc)
@@ -278,7 +302,11 @@ func (block node) callProcedure() jen.Code {
 			args = append(args, value.value())
 		}
 	}
-	return jen.Id(proc.name).Call(args...)
+	call := jen.Id(proc.name).Call(args...)
+	if reporter && shape == "2" {
+		return boolExpr(call.Dot("Bool").Call())
+	}
+	return dynamic(call)
 }
 
 func (build *compiler) emitProcedures() error {
@@ -310,16 +338,37 @@ func (build *compiler) emitProcedures() error {
 				build.file.Var().Id(proc.defaultName(index)).Op("=").Add(value)
 			}
 		}
-		var body []jen.Code
+		body := []jen.Code{threadCall("EnterFrame", jen.Lit(proc.code)), jen.Defer().Add(threadCall("LeaveFrame"))}
 		if proc.recursive {
 			body = append(body, threadCall("EnterProcedure"), jen.Defer().Add(threadCall("LeaveProcedure")))
 		}
 		if proc.warp {
 			body = append(body, threadCall("EnterWarp"), jen.Defer().Add(threadCall("LeaveWarp")))
 		}
-		build.file.Func().Id(proc.name).Params(params...).Block(append(body, proc.body...)...)
+		build.file.Comment(fmt.Sprintf("%s: %s, custom block %q", proc.name, proc.target.label(), proc.code))
+		function := build.file.Func().Id(proc.name).Params(params...)
+		if proc.returns {
+			function.Params(jen.Id("result").Qual(runtimeImport, "Value"))
+			body = append(body, jen.Id("result").Op("=").Add(runtimeCall("Str", jen.Lit(""))))
+		}
+		body = append(body, proc.body...)
+		if proc.returns && !proc.endsInReturn() {
+			body = append(body, jen.Return())
+		}
+		function.Block(body...)
 	}
 	return nil
+}
+
+func (proc *procedure) endsInReturn() bool {
+	for id := proc.start; id != ""; {
+		block := proc.target.data.Blocks.byID[id]
+		if block.Opcode == "procedures_return" {
+			return true
+		}
+		id = block.Next
+	}
+	return false
 }
 
 func argumentName(index int) string {

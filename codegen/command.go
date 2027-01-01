@@ -9,12 +9,22 @@ import (
 func (context *scriptContext) stack(first string) []jen.Code {
 	var body []jen.Code
 	for id := first; id != "" && context.err == nil; {
+		if context.err = context.build.ctx.Err(); context.err != nil {
+			break
+		}
 		block := context.node(id)
 		if block.Shadow {
 			block.fail("shadow block used as a command")
 			break
 		}
-		body = append(body, block.command())
+		op := block.Opcode
+		if op == "procedures_call" {
+			op = block.Mutation.ProcCode
+		}
+		body = append(body, threadCall("At", jen.Lit(id), jen.Lit(op)), block.command())
+		if block.Opcode == "procedures_return" {
+			break
+		}
 		id = block.Next
 	}
 	return body
@@ -39,7 +49,13 @@ func (block node) command() jen.Code {
 	boolean := func(key string) *jen.Statement { return block.input(key).boolean() }
 	switch block.Opcode {
 	case "procedures_call":
-		return block.callProcedure()
+		return block.callProcedure(false).code
+	case "procedures_return":
+		if block.procedure == nil {
+			return jen.Return()
+		}
+		block.procedure.returns = true
+		return jen.Return(value("VALUE"))
 	case "data_setvariableto":
 		return block.slotField("VARIABLE").Op("=").Add(value("VALUE"))
 	case "data_changevariableby":
@@ -233,7 +249,7 @@ func (block node) command() jen.Code {
 		}
 		return selfField("Draggable").Op("=").Lit(mode == "draggable")
 	default:
-		if native, exists := block.build.natives[block.Opcode]; exists && !native.Reporter {
+		if native, exists := block.build.natives[block.Opcode]; exists && !native.Reporter && !native.Boolean {
 			return block.nativeCall(native)
 		}
 		block.fail("unsupported command opcode %q", block.Opcode)

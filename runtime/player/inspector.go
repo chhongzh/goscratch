@@ -33,6 +33,7 @@ const (
 )
 
 type inspector struct {
+	lockPlayback                bool
 	open                        bool
 	area                        image.Rectangle
 	restore, expanded           image.Point
@@ -168,6 +169,9 @@ func (panel *inspector) rect(control int) image.Rectangle {
 }
 
 func (panel *inspector) enabled(control int, world *rt.World) bool {
+	if panel.lockPlayback && control >= debugPause && control <= debugRestart {
+		return false
+	}
 	switch control {
 	case debugPause:
 		return !world.Stopped

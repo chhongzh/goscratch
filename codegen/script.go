@@ -12,6 +12,7 @@ type scriptContext struct {
 	build     *compiler
 	target    *compileTarget
 	procedure *procedure
+	control   bool
 	err       error
 }
 
@@ -65,7 +66,7 @@ func (block node) slot(id, fieldName string) *jen.Statement {
 	return selfField(fieldName).Index(jen.Lit(0))
 }
 
-func (build *compiler) emitScripts(target *compileTarget, singleEntry bool) error {
+func (build *compiler) emitScripts(target *compileTarget) error {
 	for index, id := range target.data.Blocks.order {
 		context := &scriptContext{build: build, target: target}
 		block := context.node(id)
@@ -101,19 +102,16 @@ func (build *compiler) emitScripts(target *compileTarget, singleEntry bool) erro
 			continue
 		}
 		name := "script" + strconv.Itoa(target.index) + "_" + strconv.Itoa(index)
-		if singleEntry && event == "flag" {
-			name = "entrypoint"
-		}
 		body := context.stack(block.Next)
 		if context.err != nil {
 			return context.err
 		}
+		build.file.Comment(fmt.Sprintf("%s: %s, %s (block %q)", name, target.label(), block.Opcode, id))
 		build.file.Func().Id(name).Params(threadParameter()).Block(body...)
-		if singleEntry && event == "flag" {
-			build.entryTarget = target.index
-			continue
-		}
 		script := jen.Dict{jen.Id("Event"): jen.Lit(event), jen.Id("Arg"): jen.Lit(arg), jen.Id("Run"): jen.Id(name)}
+		if context.control && (event == "click" || event == "key") {
+			script[jen.Id("Control")] = jen.True()
+		}
 		if threshold != nil {
 			script[jen.Id("Threshold")] = threshold
 		}
@@ -143,15 +141,24 @@ func worldField(name string) *jen.Statement {
 }
 
 func (block node) nativeCall(native Native) *jen.Statement {
+	return block.nativeCallWithKeys(native, native.Inputs)
+}
+
+func (block node) nativeCallWithKeys(native Native, keys []string) *jen.Statement {
 	if _, exists := block.build.imports[native.Import]; !exists {
 		alias := "native" + strconv.Itoa(len(block.build.imports))
 		block.build.imports[native.Import] = alias
 		block.build.file.ImportAlias(native.Import, alias)
 	}
-	args := make([]jen.Code, 1, len(native.Inputs)+1)
-	args[0] = jen.Id("thread")
-	for _, key := range native.Inputs {
+	args := []jen.Code{threadCall("Context"), jen.Id("thread")}
+	for _, key := range keys {
 		args = append(args, block.input(key).value())
 	}
-	return jen.Qual(native.Import, native.Func).Call(args...)
+	check := "Check"
+	if native.Reporter {
+		check = "Value"
+	} else if native.Boolean {
+		check = "Boolean"
+	}
+	return threadCall("NativeAt", jen.Lit(block.id), jen.Lit(native.Opcode)).Dot(check).Call(jen.Qual(native.Import, native.Func).Call(args...))
 }

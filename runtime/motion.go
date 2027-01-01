@@ -61,7 +61,7 @@ func (thread *Thread) Glide(seconds, posX, posY float64) {
 	startX, startY := thread.Self.X, thread.Self.Y
 	for {
 		thread.Yield()
-		elapsed := float64(thread.frame()-startFrame) / TicksPerSecond
+		elapsed := float64(thread.frame()-startFrame) / float64(thread.World.TickRate)
 		if elapsed >= seconds {
 			break
 		}

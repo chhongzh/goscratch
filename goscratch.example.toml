@@ -1,0 +1,42 @@
+# goscratch.toml lives in the build directory. All relative paths start here.
+input = ""                    # optional .sb3 or unpacked project; a CLI input overrides it
+title = ""                    # initial desktop window / HTML page title
+storage = ""                  # opt in to a 64 KiB save slot, e.g. "my-game"
+no-control-ui = false         # auto-start, hide toolbar and lock playback in the inspector
+
+[vm]
+tick-rate = 30                # logical ticks per second, including waits, glides and timer
+max-fps = 0                   # 0: monitor VSync, -1: uncapped, positive: frame limit
+
+[cloud]
+url = ""                      # disabled by default; trusted ws:// or wss:// endpoint
+project = ""                  # project_id shared by participants
+user = ""                     # public name only, never a password or token
+
+[build]
+format = "native"             # native, site, html or wasm
+output = ""                   # default: input name with target suffix
+export-dir = ""               # --export-only, default: <input>-go
+stub = "goscratch.sprite3"   # goscratch build-stub (one sprite with all plugins)
+runtime = ""                  # local module root to replace the published runtime
+
+[go]
+sdk = ""                      # Go SDK root; empty uses the go command from PATH
+version = "1.27.1"            # go directive in generated go.mod
+goos = ""                     # empty: GOOS, then host OS
+goarch = ""                   # empty: GOARCH, then host architecture
+flags = ["-trimpath", "-buildvcs=false"]
+ldflags = "-s -w"             # set to "" to keep debug symbols
+tidy-flags = []
+
+[go.env]
+# CGO_ENABLED = "1"
+# CC = "/path/to/target-cc"
+# GOPROXY = "https://proxy.golang.org,direct"
+
+# Only install trusted Go plugins. Registration runs on the build machine.
+# [[plugins]]
+# module = "example.org/score"
+# package = "example.org/score/register"  # defaults to module
+# version = "v1.0.0"                     # pin a version, or use a local replacement
+# replace = "./plugins/score"            # optional local module root

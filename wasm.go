@@ -3,18 +3,23 @@ package main
 import (
 	"encoding/base64"
 	"errors"
+	"html"
 	"io"
 	"os"
 	"path/filepath"
 )
 
-const wasmPageStart = `<!doctype html>
+func wasmPageStart(title string) string {
+	if title == "" {
+		title = "Scratch project"
+	}
+	return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Scratch project</title>
+<title>` + html.EscapeString(title) + `</title>
 <style>
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: black; color: white; }
 canvas { display: block; }
@@ -34,6 +39,7 @@ window.addEventListener("error", event => showFailure(event.error || event.messa
 window.addEventListener("unhandledrejection", event => showFailure(event.reason));
 </script>
 `
+}
 
 const wasmRunStart = `</script>
 <script>
@@ -44,8 +50,23 @@ const wasmRunStart = `</script>
     };
   }
   const runtime = new Go();
+  const makeCallback = runtime._makeFuncWrapper.bind(runtime);
+  runtime._makeFuncWrapper = id => {
+    const callback = makeCallback(id);
+    return function(...args) {
+      if (!runtime.exited) return callback.apply(this, args);
+    };
+  };
   runtime.exit = code => {
-    if (code !== 0) showFailure("exit status " + code);
+    for (const timer of runtime._scheduledTimeouts.values()) clearTimeout(timer);
+    runtime._scheduledTimeouts.clear();
+    document.querySelector("canvas")?.remove();
+    if (code !== 0) {
+      showFailure("exit status " + code);
+    } else {
+      statusElement.textContent = "Project closed. Reload to restart.";
+      statusElement.hidden = false;
+    }
   };
 `
 
@@ -79,9 +100,9 @@ const wasmRunEnd = `  statusElement.hidden = true;
 </html>
 `
 
-func writeWasmHTML(output, binary, goRoot string) error {
+func writeWasmHTML(output, binary, goRoot, title string) error {
 	return writeNew(output, 0644, func(destination io.Writer) error {
-		if _, err := io.WriteString(destination, wasmPageStart+"<!--\n"); err != nil {
+		if _, err := io.WriteString(destination, wasmPageStart(title)+"<!--\n"); err != nil {
 			return err
 		}
 		if err := copyFile(destination, filepath.Join(goRoot, "LICENSE")); err != nil {
@@ -105,7 +126,7 @@ func writeWasmHTML(output, binary, goRoot string) error {
 	})
 }
 
-func writeWasmSite(output, binary, goRoot string) (err error) {
+func writeWasmSite(output, binary, goRoot, title string) (err error) {
 	output = filepath.Clean(output)
 	if err := os.MkdirAll(filepath.Dir(output), 0755); err != nil {
 		return err
@@ -127,7 +148,7 @@ func writeWasmSite(output, binary, goRoot string) (err error) {
 	if err := copyNew(filepath.Join(output, "LICENSE"), filepath.Join(goRoot, "LICENSE"), 0644); err != nil {
 		return err
 	}
-	const page = wasmPageStart + `<script src="./wasm_exec.js">` + wasmRunStart + wasmLoadSite + wasmRunEnd
+	page := wasmPageStart(title) + `<script src="./wasm_exec.js">` + wasmRunStart + wasmLoadSite + wasmRunEnd
 	return writeBytes(filepath.Join(output, "index.html"), []byte(page))
 }
 

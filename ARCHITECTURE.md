@@ -6,17 +6,23 @@
 
 根包为 `github.com/chhongzh/goscratch`，CLI、codegen、runtime 共用同一个模块。`codegen` 用 Jennifer 生成 `package main` 的 `project.go`，提供 `func newProject() *rt.Project`，其中 `rt` 是 `runtime` 包的导入别名。`codegen.Compile(source fs.FS, options Options) (*Output, error)` 返回 `Output{Source []byte; Assets map[string][]byte}`。`source` 的根包含 `project.json` 及资源。编译器不处理路径、ZIP、进程或工作目录。资源仅复制一次，键为安全文件名。输入只当数据，非信任内容不作为 Go 标识符、导入或源码。对未知可达积木、悬空引用、环、损坏文件明确报错。
 
-`build`、`build-wasm`、`run` 在临时目录创建 `go.mod`，生成 `project.go`、`main.go` 和 `assets/`，然后以 `GOWORK=off` 执行 `go mod tidy` 和 `go build`。`--runtime` 指定本地模块根目录或其中的 runtime 包，仅用于临时模块的 `replace`。入口用 `//go:embed assets` 和 `fs.Sub`，将去掉前缀的 FS 传入 `runtime/player.Run` 或 `runtime/console.Run`。`run` 执行临时程序，退出时清理。`-v` 将步骤写入 stderr。
+`build`、`build-wasm`、`run` 在临时目录创建 `go.mod`，生成 `project.go`、`main.go` 和 `assets/`，然后以 `GOWORK=off` 执行 `go mod tidy` 和 `go build`。`--runtime` 指定本地模块根目录或其中的 runtime 包，仅用于临时模块的 `replace`。入口用 `//go:embed assets` 和 `fs.Sub`，将去掉前缀的 FS 传入 `runtime/player.Run`。`run` 执行临时程序，退出时清理。`-v` 将步骤写入 stderr。
+
+构建参数 `--title` 经 `codegen.Options.Title` 写入 `Project.Title`，不改动舞台名称。两种 HTML 输出都会对标题做 HTML 转义。生成的 `main.go` 在启动时解析成品参数 `--debug` 并设置 `Project.Debug`，默认关闭。
 
 `build-wasm` 固定为 `js/wasm`，按构建时的 `go env GOROOT` 复制 `wasm_exec.js` 和许可证，`index.html` 使用相对路径加载同目录的 `main.wasm`。`build --wasm` 保留离线 HTML 与裸模块；离线 HTML 在 `file:` 下启用 Oto 的兼容音频后端。
 
-`SingleEntry` 要求且只允许一个绿旗脚本，保留其余事件。`Controls` 只控制播放器工具栏。库函数 `codegen.WriteStub` 导出 `.sprite3`，用角色私有变量 ID 标记控制角色，因为 Scratch 保存时不保留角色的运行期 ID。控制角色可以改名，不能复制。生成器将已声明的保留自定义积木替换成固定的线程方法，执行时再次排除克隆。暂停时仍调度控制角色以响应恢复操作。标记可由 SB3 作者自行构造，只用于角色分流。`StorageID` 来自编译选项，默认不开放持久化，作品不能选择任意文件。结果和状态的变量按 ID 解析为从 1 开始的槽，0 表示旧版角色没有该变量。
+`goscratch.toml` 只从当前目录读取。`init` 和默认配置使用同一模板。发布版运行时跟随 CLI 版本，不允许通过 spec 另选版本。`--export-only` 在 `go mod tidy` 后导出项目。生成的入口用 Cobra 解析成品命令，运行阶段用 zap 记录 JSON。
 
-Go 扩展以静态链接为准。受信任的编译工具导入注册包，调用 `codegen.Register(codegen.Native{Opcode, Import, Func string; Inputs []string; Reporter bool})`，按声明的入参顺序，生成对 Go 导出函数 `func(*rt.Thread, ...rt.Value) rt.Value` 的直接调用。命令积木忽略返回值。Go 模块路径、函数名只来自注册者。无 JS 回退。
+`build-stub` 和构建共用 spec 的可信注册包。在构建机上通过临时 Go 程序运行 `init()`，读取注册的签名。`codegen.WriteStub` 合并生成一个角色；唯一的私有标记变量和参数 ID 在导入时保持不变。先收集每个角色的定义，再按标记和签名导出 stub。调用先查本角色，再查已导入的 stub，永不搜索其他普通角色。编译时跳过 stub 的 mock，直接调用已注册的 Go 函数。标记是绑定协议，不是安全凭据。
+
+插件接收 `context.Context`、`*runtime.Thread` 和输入值，命令返回 `error`，报告块返回 `(runtime.Value, error)` 或 `(bool, error)`。每个线程有独立的子上下文，等待 I/O 使用 `Thread.Await`。在协程内捕获非控制流 panic 和插件错误，保留出错时的角色、积木帧和 Go 栈，再由调度器统一取消脚本、网络和声音。故障面板不再推进项目。
+
+云连接由构建配置显式启用。生成器将舞台云变量、云列表名称绑定到固定槽。`coder/websocket` 只在后台处理 JSON 和网络，游戏线程在 `Tick` 边界应用更新、检查变化和发送快照。连接随运行周期取消。`StorageID` 是独立的离线文本槽。
 
 ## 脚本 ABI
 
-自定义积木按原型的参数 ID、名称和占位符确定签名。旧工程可能在删除参数后留下多余的默认值或空的影子输入，编译器跳过这些残留项，仍拒绝未知实参。过程中的“停止这个脚本”只返回当前过程，事件入口中的同名积木结束该脚本。
+自定义积木按原型的参数 ID、名称和占位符确定签名。旧工程中无用的空输入可被忽略。TurboWarp 的 `procedures_call.mutation.return` 为 1 时是圆形，2 时为布尔形。`procedures_return` 生成普通 Go 返回，未返回时默认空文本。过程中的“停止这个脚本”只返回当前过程，事件入口中的同名积木结束该脚本。
 
 同一 tick 内最多推进 64 轮新派发的脚本和已完成的广播等待。已让帧的循环不会在本帧再次执行。调试器使用同一游戏线程上的 `World.Stats` 和 `World.ScriptState` 读取状态，不向作品暴露调试 API。`Project.Debug` 只控制初始展开状态。调试器打开且暂停时全部脚本冻结，单步推进一次 `Tick`。
 
@@ -24,14 +30,14 @@ Go 扩展以静态链接为准。受信任的编译工具导入注册包，调�
 
 * `Project{Targets []*Target}`，舞台在下标 0。`Target{Name string; IsStage, Visible, Draggable bool; X,Y,Direction,Size,Volume float64; RotationStyle string; Costume,Layer int; Costumes []Costume; Sounds []Sound; Vars []Value; Lists []List; Scripts []Script; Speech string; Thinking bool}`。初始值由生成器填入。`Costume{Name,File string; CenterX,CenterY,Resolution float64}`；`Sound{Name,File string; Rate,SampleCount int}`。Costume 下标从 0 起。`List` 为 `[]Value` 的命名类型。
 * `Script{Event,Arg string; Run func(*Thread)}`。Event 为 `flag`, `key`, `click`, `broadcast`, `backdrop`, `clone`，Arg 是按键名、广播名或背景名。`Thread{World *World; Self *Target}`，`World{Stage *Target; Targets []*Target; Answer string; MouseX,MouseY float64; MouseDown bool; Keys map[string]bool; Question string; Asking bool}`。生成器将全局和局部变量、列表 ID 分别解析成 `thread.World.Stage.Vars[i]` 和 `thread.Self.Vars[i]` 等固定下标。过程用普通 Go 函数，参数按值传递。
-* `New(project *Project) *World`，`world.GreenFlag()`、`world.Tick() bool`（返回是否仍有活动脚本）、`world.KeyDown(key string)`、`world.Click(target *Target)`、`world.Submit(answer string)`、`world.Close()`；每秒 30 tick。`world.OnSay func(*Target,string,bool)`、`world.OnSound func(*Target,Sound) func() bool`（返回是否仍在播放）、`world.OnStopSounds func()`、`world.HitTest func(*Target,float64,float64) bool`，后端设置可选钩子。画面按 Layer 升序绘制，坐标原点在中心，Y 轴向上。
+* `NewContext(ctx, project)`、`world.GreenFlag()`、`world.Tick() bool`（返回是否仍有活动脚本）、`world.KeyDown(key string)`、`world.Click(target *Target)`、`world.Submit(answer string)`、`world.Close()`。逻辑频率由 `vm.tick-rate` 配置，默认每秒 30 tick；`vm.max-fps` 独立控制绘制。画面按 Layer 升序绘制，坐标原点在中心，Y 轴向上。
 * Thread 方法无返回值，除非标明：`Yield()` 强制挂起一帧，`Loop()` 普通循环让出，warp 中低频检查预算；`EnterWarp()`、`LeaveWarp()` 成对调用；`Wait(seconds float64)`、`Ask(string)`、`Say(message string, think bool)`、`SayFor(message string, seconds float64, think bool)`、`Broadcast(name string, wait bool)`、`Stop(mode string)`、`Clone(name string)`、`DeleteClone()`、`Play(name string, wait bool)`、`StopSounds()`。`Stop` 的参数使用 SB3 原字段值。
 * Thread 运动、外观、侦测：`Move(float64)`、`Turn(float64)`、`Point(float64)`、`PointTowards(string)`、`GoTo(string)`、`Glide(seconds,x,y float64)`、`GlideTo(seconds float64,name string)`、`Bounce()`、`SwitchCostume(Value)`、`NextCostume()`、`Backdrop(Value,bool)`、`NextBackdrop()`、`Layer(front bool)`、`ShiftLayer(int)`、`Touching(string) bool`、`Distance(string) float64`、`Key(string) bool`、`Timer() float64`、`ResetTimer()`。其余直接读写字段。运行时和生成器可增补方法，但须同步。
 * 标量 `Value` 采用带类型的值，构造 `Num(float64) Value`、`Str(string) Value`、`Bool(bool) Value`。方法 `Number() float64`、`String() string`、`Bool() bool`。包函数 `Compare(Value,Value) int`、`Mod(float64,float64) float64`、`Round(float64) float64`、`Random(Value,Value) float64`、`Math(string,float64) float64`、`Letter(float64,string) string`、`Length(string) int`、`Contains(string,string) bool`。`List` 方法 `Add(Value)`、`Delete(Value)`、`Insert(index,item Value)`、`Replace(index,item Value)`、`Item(Value) Value`、`Index(Value) int`（1 起，不存在为 0）、`String() string`，长度用 `len`。
 
 ## 快速路径与退回条件
 
-`Project.Entry` 与 `EntryTarget` 用于单入口。普通事件由世界对象按目标和事件派发。脚本是可挂起的普通 Go 函数，`iter.Pull` 保留调用栈，直到等待、让帧或被取消。`World` 只在脚本交还控制权后清理、重启或退出，避免重入当前协程。暂停时游戏帧计数冻结，控制角色用单独的时钟。
+`World` 按目标和事件派发脚本。启动和重启时统一派发 `flag` 事件，脚本数量不限。脚本是可挂起的普通 Go 函数，`iter.Pull` 保留调用栈，直到等待、让帧或被取消。`World` 只在脚本交还控制权后清理、重启或退出，避免重入当前协程。暂停时游戏帧计数冻结，控制角色用单独的时钟。
 
 桌面播放器使用 Ebitengine 的 `SingleThread` 模式。`iter.Pull` 要求 `next` 和 `stop` 的 OS 线程锁状态与创建时一致。默认多线程模式在游戏协程里执行 `Update`，窗口关闭后却在锁定的主线程上执行 `World.Close`，此时取消仍在等待回答或计时的脚本会导致 Go 运行时崩溃。
 

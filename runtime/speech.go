@@ -35,7 +35,7 @@ func (world *World) updateQuestion() {
 	})
 	var next *question
 	for _, request := range world.questions {
-		if world.canRun(request.thread.Self) {
+		if world.canRun(request.thread.script) {
 			next = request
 			break
 		}

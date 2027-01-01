@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"iter"
 	"math"
 	"strings"
@@ -14,8 +15,12 @@ const (
 )
 
 type Thread struct {
-	World *World
-	Self  *Target
+	ctx      context.Context
+	cancel   context.CancelFunc
+	frames   []Frame
+	location Frame
+	World    *World
+	Self     *Target
 
 	script                scriptKey
 	next                  func() (struct{}, bool)
@@ -41,7 +46,7 @@ func (thread *Thread) resume() bool {
 				thread.yield = nil
 				if failure := recover(); failure != nil {
 					if _, stopped := failure.(scriptStopped); !stopped {
-						panic(failure)
+						thread.World.fail(thread, failure)
 					}
 				}
 			}()
@@ -61,7 +66,7 @@ func (thread *Thread) finish() {
 }
 
 func (thread *Thread) frame() int64 {
-	if thread.Self.isController() {
+	if thread.script.control() {
 		return thread.World.controlFrame
 	}
 	return thread.World.gameFrame
@@ -71,7 +76,7 @@ func (thread *Thread) suspend() {
 	if thread.yield == nil || thread.World.current != thread {
 		return
 	}
-	if thread.cancelled || !thread.yield(struct{}{}) {
+	if thread.cancelled || thread.Context().Err() != nil || !thread.yield(struct{}{}) || thread.Context().Err() != nil {
 		panic(scriptStopped{})
 	}
 }
@@ -115,8 +120,7 @@ func (thread *Thread) startWarpSlice() {
 
 func (thread *Thread) EnterProcedure() {
 	if thread.procedureDepth >= maxProcedureDepth {
-		thread.finish()
-		return
+		panic("custom block recursion limit exceeded")
 	}
 	thread.procedureDepth++
 }
@@ -128,12 +132,12 @@ func (thread *Thread) LeaveProcedure() {
 }
 
 func (thread *Thread) Wait(seconds float64) {
-	thread.wake = thread.frame() + framesFor(seconds)
+	thread.wake = thread.frame() + thread.framesFor(seconds)
 	thread.suspend()
 }
 
-func framesFor(seconds float64) int64 {
-	frames := math.Ceil(seconds * TicksPerSecond)
+func (thread *Thread) framesFor(seconds float64) int64 {
+	frames := math.Ceil(seconds * float64(thread.World.TickRate))
 	if !(frames >= 1) {
 		return 1
 	}
@@ -182,38 +186,38 @@ func (thread *Thread) Stop(mode string) {
 	}
 }
 
-func (thread *Thread) isController() bool {
-	return thread.World.current == thread && thread.Self == thread.script.target && thread.Self.isController() && !thread.cancelled
+func (thread *Thread) canCallNative() bool {
+	return thread.World.current == thread && thread.Self == thread.script.target && !thread.Self.IsClone() && !thread.cancelled
 }
 
 func (thread *Thread) NativeStart() {
-	if thread.isController() {
+	if thread.canCallNative() {
 		thread.World.GreenFlag()
 		thread.finish()
 	}
 }
 
 func (thread *Thread) NativePause() {
-	if thread.isController() {
+	if thread.canCallNative() {
 		thread.World.Pause()
 	}
 }
 
 func (thread *Thread) NativeResume() {
-	if thread.isController() {
+	if thread.canCallNative() {
 		thread.World.Resume()
 	}
 }
 
 func (thread *Thread) NativeStop() {
-	if thread.isController() {
+	if thread.canCallNative() {
 		thread.World.StopAll()
 		thread.finish()
 	}
 }
 
 func (thread *Thread) NativeExit() {
-	if thread.isController() {
+	if thread.canCallNative() {
 		thread.World.Close()
 		thread.finish()
 	}
@@ -221,10 +225,10 @@ func (thread *Thread) NativeExit() {
 
 func (thread *Thread) Timer() float64 {
 	start := thread.World.timerStart
-	if thread.Self.isController() {
+	if thread.script.control() {
 		start = thread.World.controlStart
 	}
-	return float64(thread.frame()-start) / TicksPerSecond
+	return float64(thread.frame()-start) / float64(thread.World.TickRate)
 }
 
 func (thread *Thread) ResetTimer() { thread.World.resetTimer() }

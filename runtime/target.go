@@ -20,10 +20,6 @@ func (target *Target) copy() *Target {
 	return &clone
 }
 
-func (target *Target) isController() bool {
-	return target != nil && target.Controller && target.original == nil
-}
-
 func (world *World) targetNamed(name string) *Target {
 	for _, target := range world.Targets {
 		if target.original == nil && target.Name == name {
