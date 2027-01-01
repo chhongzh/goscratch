@@ -22,7 +22,7 @@ func (thread *Thread) nativeResult(status, result string) {
 	}
 }
 
-func (thread *Thread) GetIsCompiled() bool { return true }
+func (thread *Thread) IsCompiled() bool { return true }
 
 func (thread *Thread) NativePlatform() Value {
 	if !thread.canCallNative() {

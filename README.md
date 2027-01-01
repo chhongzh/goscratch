@@ -174,11 +174,11 @@ goscratch build testcases/greeting.sb3 --runtime . --wasm -o greeting.wasm
 
 `no-control-ui = true` 自动启动，移除内置播放条及其快捷键，同时隐藏调试器的暂停、单步、重启操作。作品仍可实现自己的播放控制。默认播放条用 F5 重新开始、F6 暂停或继续、F7 停止，也可用 Tab 和 Enter 操作。
 
-`goscratch build-stub` 将内置能力与配置的插件合并为一个 `goscratch.sprite3`。也可直接导入[只含内置能力的新版角色](testcases/goscratch.sprite3)。在 TurboWarp 导入一次，保留这个角色，把定义旁边的调用块拖到其他角色即可。展开定义上的注释可查看用途和参数。相同内容可以重复生成；已有不同内容的输出请先移走或用 `-o` 另选路径。
+`goscratch build-stub` 将内置能力与配置的插件合并为一个 `goscratch.sprite3`。仓库中的[旧版内置角色](testcases/goscratch.sprite3)仍可导入；要使用新版积木名，请重新生成。在 TurboWarp 导入一次，保留这个角色，把定义旁边的调用块拖到其他角色即可。展开定义上的注释可查看用途和参数。相同内容可以重复生成；已有不同内容的输出请先移走或用 `-o` 另选路径。
 
 `goscratch pause`、`goscratch resume`、`goscratch start`、`goscratch stop` 和 `goscratch exit` 可接到按键或点击事件。不要把 `start` 接到绿旗下，否则会反复重启。内置控制角色的克隆不能执行宿主操作。
 
-编辑器里的定义体是 mock，可自行修改。比如布尔报告块 `goscratch GetIsCompiled` 的默认 mock 返回假，编译后直接返回真。圆形和六边形报告块使用 TurboWarp 扩展，不要求原版 Scratch 编辑器兼容。
+编辑器里的定义体是 mock，可自行修改。比如布尔报告块 `goscratch is compiled` 的默认 mock 返回假，编译后直接返回真。旧项目里的 `goscratch GetIsCompiled` 仍可编译。圆形和六边形报告块使用 TurboWarp 扩展，不要求原版 Scratch 编辑器兼容。
 
 角色可以改名。保留标记变量及其值、积木签名和参数 ID。只有带标记的 stub 能跨角色调用。本角色的同名定义优先，其他普通自制积木仍然局限于本角色。旧版控制角色仍可识别。标记只用于绑定，不能证明 SB3 来源可信。
 
@@ -224,6 +224,24 @@ user = "guest"
 网络线程只收发消息，舞台在逻辑帧边界读写。断线后自动重连，停止和关闭时取消连接。这是当前值同步，不提供离线事务、身份验证或冲突合并。
 
 ## 原生包和编译 API
+
+### 浏览器示例插件
+
+[浏览器插件](examples/browser/browser.go)通过 `github.com/pkg/browser` 调用系统默认浏览器。它是独立的 Go 模块，默认不启用。用当前版本的 CLI，进入 `examples/browser`，按该目录的 [goscratch.toml](examples/browser/goscratch.toml) 生成 TurboWarp 角色：
+
+```bash
+goscratch build-stub
+```
+
+把生成的 `goscratch.sprite3` 导入 TurboWarp，保留这个角色，再把 `browser open %s` 调用块拖到脚本里，输入完整的 `http://` 或 `https://` 地址。积木在 TurboWarp 编辑器里不会打开浏览器；保存 SB3 后，在同一目录编译运行：
+
+```bash
+goscratch run /path/to/project.sb3
+```
+
+这个积木仅在支持的桌面系统上打开浏览器。无效地址、浏览器启动失败或在 WebAssembly 中调用，都会按原生插件错误处理。只对可信作品启用；调用时直接打开地址，不会弹出确认框。
+
+### 编写插件
 
 在配置里加入可信模块。`package` 是包含注册函数的 Go 包，默认等于 `module`。本地插件用 `replace` 指向包含 go.mod 的目录；远程插件用 `version = "v1.0.0"` 固定插件版本。
 
@@ -273,7 +291,7 @@ func Positive(ctx context.Context, thread *rt.Thread, score rt.Value) (bool, err
 
 `codegen.CompileContext(ctx, source, options)` 接受以 `project.json` 为根的 `fs.FS`，不运行 Go 工具链。`Options.Natives` 传入插件签名。`Output.Source` 是 Go 源码，`Assets` 是素材表。两份生成的 Go 文件均带有 `DO NOT EDIT`、生成器版本、SDK 和 UTC 时间。`runtime.NewContext` 和 `player.RunContext` 接受父上下文。无上下文参数的旧入口仍可用。参见[画笔注册](codegen/pen/register.go)和[实现](runtime/pen/pen.go)。
 
-已覆盖常用事件、控制流、自定义积木与 warp、克隆、变量和列表、运动、造型、问答、运算、声音与画笔，并非所有 Scratch 和 TurboWarp 积木。图形模式支持变量与列表监视器的显示和隐藏、列表滚动，以及变量的普通、大字和滑块模式。滑块支持拖动、方向键和 Home/End。离线用户名默认为空，不读取系统账户。暂不提供浏览器插件、摄像头、麦克风采集或硬件后端。
+已覆盖常用事件、控制流、自定义积木与 warp、克隆、变量和列表、运动、造型、问答、运算、声音与画笔，并非所有 Scratch 和 TurboWarp 积木。图形模式支持变量与列表监视器的显示和隐藏、列表滚动，以及变量的普通、大字和滑块模式。滑块支持拖动、方向键和 Home/End。离线用户名默认为空，不读取系统账户。暂不提供摄像头、麦克风采集或硬件后端。
 
 桌面与 WASM 共用 Ebitengine 着色器，按角色或克隆分别应用颜色、亮度和虚像。SVG 使用 oksvg，支持将 `text`、`tspan` 转成字形轮廓，保留常用的变换、描边和渐变。内嵌的 base64 PNG 和 JPEG 作为底图绘制，不加载外部 URL。任意位图与矢量交错叠放、完整 CSS 排版和部分 Scratch 特效仍未支持。声音支持 MP3、单或双声道 8/16 位 PCM WAV，以及单声道 4 位 IMA ADPCM WAV。具体接口见 [编译与调度约定](ARCHITECTURE.md)。
 

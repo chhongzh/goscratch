@@ -17,6 +17,9 @@ const statusID = "goscratch-status-v1"
 // Projects saved with the first sprite keep its private IDs and procedure names.
 const legacyPrefix = "scratch-go"
 
+const compiledStub = "goscratch is compiled"
+const legacyCompiledStub = "goscratch GetIsCompiled"
+
 var validStorageID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
 
 type stub struct {
@@ -38,7 +41,7 @@ var controls = []stub{
 	{code: "goscratch fullscreen %b", method: "NativeFullscreen", params: []string{"enabled"}},
 	{code: "goscratch save %s", method: "NativeSave", params: []string{"text"}},
 	{code: "goscratch load", method: "NativeLoad", shape: "1"},
-	{code: "goscratch GetIsCompiled", method: "GetIsCompiled", shape: "2"},
+	{code: compiledStub, method: "IsCompiled", shape: "2"},
 }
 
 func (entry stub) argumentID(position int) string {
@@ -65,7 +68,7 @@ func (entry stub) comment() string {
 			"NativeFullscreen": "传入真进入全屏，假退出全屏。",
 			"NativeSave":       "覆盖项目存档，最多 64 KiB 文本。需在配置中开启 storage。",
 			"NativeLoad":       "读取项目存档，无存档时返回空文本。请检查 goscratch status。",
-			"GetIsCompiled":    "区分运行环境：默认在 TurboWarp 中返回假，在编译后的程序里返回真。",
+			"IsCompiled":       "区分运行环境：默认在 TurboWarp 中返回假，在编译后的程序里返回真。",
 		}[entry.method]
 	}
 	kind := map[string]string{"": "命令", "1": "圆形报告块", "2": "布尔报告块"}[entry.shape]
@@ -127,7 +130,10 @@ func hasMarker(variables map[string]json.RawMessage, plugin string) (bool, error
 
 func stubCode(code string) string {
 	if name, legacy := strings.CutPrefix(code, legacyPrefix+" "); legacy {
-		return "goscratch " + name
+		code = "goscratch " + name
+	}
+	if code == legacyCompiledStub {
+		return compiledStub
 	}
 	return code
 }
@@ -174,6 +180,12 @@ func (build *compiler) bindStubs(targets []compileTarget) error {
 				proc := target.procedures[entry.code]
 				if proc == nil && plugin == "goscratch" {
 					proc = target.procedures[legacyPrefix+strings.TrimPrefix(entry.code, "goscratch")]
+					if proc == nil && entry.code == compiledStub {
+						proc = target.procedures[legacyCompiledStub]
+						if proc == nil {
+							proc = target.procedures[legacyPrefix+strings.TrimPrefix(legacyCompiledStub, "goscratch")]
+						}
+					}
 				}
 				if proc == nil {
 					continue
