@@ -225,21 +225,63 @@ user = "guest"
 
 ## 原生包和编译 API
 
-### 浏览器示例插件
+### 启用原生插件
 
-[浏览器插件](examples/browser/browser.go)通过 `github.com/pkg/browser` 调用系统默认浏览器。它是独立的 Go 模块，默认不启用。用当前版本的 CLI，进入 `examples/browser`，按该目录的 [goscratch.toml](examples/browser/goscratch.toml) 生成 TurboWarp 角色：
+仓库的 `plugins/` 目录提供两个可选模块，默认不启用。使用当前检出的源码编译 CLI（在仓库根目录执行 `go install .`），然后把所需的 `[[plugins]]` 段复制到**作品目录**的 `goscratch.toml`。以下路径假设 `goscratch.toml` 放在仓库根目录；如果作品在别处，把 `build.runtime` 和 `replace` 改为指向本地检出的相对路径或绝对路径。已有 `[build]` 段时，只加一行 `runtime`，不要重复声明表。
+
+```toml
+[build]
+runtime = "."
+```
+
+#### 浏览器
+
+[浏览器插件](plugins/browser/browser.go)用 `github.com/pkg/browser` 在系统默认浏览器打开 HTTP(S) 地址。只对可信作品启用，调用时不会弹出确认框。旧配置中的 `examples/browser`（包括模块、包和本地路径）改为 `plugins/browser`；积木名保持 `browser open %s`。
+
+```toml
+[[plugins]]
+module = "github.com/chhongzh/goscratch/plugins/browser"
+package = "github.com/chhongzh/goscratch/plugins/browser/register"
+replace = "./plugins/browser"
+```
+
+#### 对话框
+
+[对话框插件](plugins/dialog/dialog_native.go)用 `github.com/sqweek/dialog` 显示系统对话框。
+
+```toml
+[[plugins]]
+module = "github.com/chhongzh/goscratch/plugins/dialog"
+package = "github.com/chhongzh/goscratch/plugins/dialog/register"
+replace = "./plugins/dialog"
+```
+
+| 积木 | 行为 |
+| --- | --- |
+| `dialog info %s title %s` | 显示提示框，第一个参数是正文，第二个参数是标题。 |
+| `dialog error %s title %s` | 显示错误框，参数同提示框。 |
+| `dialog confirm %s title %s` | 用户选“是”时返回真，否则返回假。 |
+| `dialog open file` | 返回选中的文件路径，不读取文件。 |
+| `dialog save file` | 返回选中的保存路径，不写入文件。 |
+| `dialog choose folder` | 返回选中的文件夹路径。 |
+
+文件和文件夹选择取消时返回空字符串。对话框关闭前会暂停游戏更新。Windows 不需要 CGO；macOS 和 Linux 需要 CGO，Linux 还需要 GTK 3、X11 开发库和 `pkg-config`。对话框和浏览器积木在 WASM 中不可用，调用时会报原生插件错误。
+
+#### 生成积木
+
+在作品目录运行：
 
 ```bash
 goscratch build-stub
 ```
 
-把生成的 `goscratch.sprite3` 导入 TurboWarp，保留这个角色，再把 `browser open %s` 调用块拖到脚本里，输入完整的 `http://` 或 `https://` 地址。积木在 TurboWarp 编辑器里不会打开浏览器；保存 SB3 后，在同一目录编译运行：
+把生成的 `goscratch.sprite3` 导入 TurboWarp 并保留该角色，再从中复制所需的调用块。编辑器里的积木只是占位，打开浏览器和对话框要在编译后的桌面程序里测试。保存 SB3 后，在同一目录运行：
 
 ```bash
 goscratch run /path/to/project.sb3
 ```
 
-这个积木仅在支持的桌面系统上打开浏览器。无效地址、浏览器启动失败或在 WebAssembly 中调用，都会按原生插件错误处理。只对可信作品启用；调用时直接打开地址，不会弹出确认框。
+也可在单个插件目录使用自带的配置：[浏览器](plugins/browser/goscratch.toml)、[对话框](plugins/dialog/goscratch.toml)。
 
 ### 编写插件
 

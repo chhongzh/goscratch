@@ -1,0 +1,7 @@
+[build]
+runtime = "../.."
+
+[[plugins]]
+module = "github.com/chhongzh/goscratch/plugins/dialog"
+package = "github.com/chhongzh/goscratch/plugins/dialog/register"
+replace = "."

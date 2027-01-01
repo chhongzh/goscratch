@@ -1,16 +1,16 @@
-module github.com/chhongzh/goscratch/examples/browser
+module github.com/chhongzh/goscratch/plugins/dialog
 
 go 1.27.1
 
 require (
 	github.com/chhongzh/goscratch v0.0.0
-	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
+	github.com/sqweek/dialog v0.0.0-20260123140253-64c163d53aac
 )
 
 require (
+	github.com/TheTitanrain/w32 v0.0.0-20180517000239-4f5cfb03fabf // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/dave/jennifer v1.7.1 // indirect
-	golang.org/x/sys v0.47.0 // indirect
 )
 
 replace github.com/chhongzh/goscratch => ../..

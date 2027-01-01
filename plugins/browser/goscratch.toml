@@ -1,0 +1,7 @@
+[build]
+runtime = "../.."
+
+[[plugins]]
+module = "github.com/chhongzh/goscratch/plugins/browser"
+package = "github.com/chhongzh/goscratch/plugins/browser/register"
+replace = "."
