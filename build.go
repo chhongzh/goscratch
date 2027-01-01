@@ -20,6 +20,13 @@ import (
 
 const engineModule = "github.com/chhongzh/goscratch"
 
+func installedEngineVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Path == engineModule && semver.IsValid(info.Main.Version) && !strings.HasSuffix(info.Main.Version, "+dirty") {
+		return semver.Canonical(info.Main.Version)
+	}
+	return ""
+}
+
 func (settings config) initModule(directory string) error {
 	var manifest modfile.File
 	if err := manifest.AddModuleStmt("goscratch-project"); err != nil {
@@ -28,10 +35,11 @@ func (settings config) initModule(directory string) error {
 	if err := manifest.AddGoStmt(settings.Go.Version); err != nil {
 		return err
 	}
-	version := ""
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Path == engineModule && semver.IsValid(info.Main.Version) && !strings.HasSuffix(info.Main.Version, "+dirty") {
-		version = semver.Canonical(info.Main.Version)
-	} else if settings.Build.Runtime != "" {
+	version := settings.engineVersion
+	if version == "" {
+		version = installedEngineVersion()
+	}
+	if version == "" && settings.Build.Runtime != "" {
 		version = "v0.0.0"
 	}
 	if version != "" {

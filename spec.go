@@ -131,7 +131,14 @@ func loadSpec() (spec, error) {
 				plugin.Version = "v0.0.0"
 			}
 		}
-		if err := module.Check(plugin.Module, plugin.Version); err != nil {
+		if plugin.Version == latestVersion {
+			if plugin.Replace != "" {
+				return project, fmt.Errorf("plugins[%d]: latest cannot be combined with replace", index)
+			}
+			if err := module.CheckPath(plugin.Module); err != nil {
+				return project, fmt.Errorf("plugins[%d]: %w", index, err)
+			}
+		} else if err := module.Check(plugin.Module, plugin.Version); err != nil {
 			return project, fmt.Errorf("plugins[%d]: specify module and version or replace: %w", index, err)
 		}
 		if plugin.Module == engineModule || module.CheckImportPath(plugin.Package) != nil || (plugin.Package != plugin.Module && !strings.HasPrefix(plugin.Package, plugin.Module+"/")) {

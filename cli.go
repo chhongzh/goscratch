@@ -23,6 +23,7 @@ import (
 type config struct {
 	spec
 	output, goos, goarch string
+	engineVersion        string
 	exportOnly           bool
 	packageWasm          func(output, binary, goRoot, title string) error
 }

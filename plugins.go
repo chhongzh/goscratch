@@ -7,13 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/chhongzh/goscratch/codegen"
 	"github.com/dave/jennifer/jen"
 	"github.com/spf13/cobra"
+	"golang.org/x/mod/module"
 )
 
 const registryFile = "registry.json"
+const latestVersion = "latest"
 
 func pluginRegistrySource(plugins []pluginSpec) *jen.File {
 	source := jen.NewFile("main")
@@ -32,7 +36,43 @@ func pluginRegistrySource(plugins []pluginSpec) *jen.File {
 	return source
 }
 
-func (settings config) loadPlugins(command *cobra.Command) ([]codegen.Native, error) {
+func (settings config) latestModuleVersion(command *cobra.Command, directory, path string) (string, error) {
+	query := path + "@" + latestVersion
+	process := settings.goCommand(command, directory, "list", "-mod=mod", "-m", "-f", "{{.Version}}", query)
+	process.Stdout = nil
+	output, err := process.Output()
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", query, err)
+	}
+	version := strings.TrimSpace(string(output))
+	if err := module.Check(path, version); err != nil {
+		return "", fmt.Errorf("resolve %s: %w", query, err)
+	}
+	return version, nil
+}
+
+func (settings *config) resolvePluginVersions(command *cobra.Command, directory string) error {
+	versions := make(map[string]string)
+	for index := range settings.Plugins {
+		plugin := &settings.Plugins[index]
+		if plugin.Version != latestVersion {
+			continue
+		}
+		version, ok := versions[plugin.Module]
+		if !ok {
+			var err error
+			version, err = settings.latestModuleVersion(command, directory, plugin.Module)
+			if err != nil {
+				return err
+			}
+			versions[plugin.Module] = version
+		}
+		plugin.Version = version
+	}
+	return nil
+}
+
+func (settings *config) loadPlugins(command *cobra.Command) ([]codegen.Native, error) {
 	if len(settings.Plugins) == 0 {
 		return nil, nil
 	}
@@ -41,15 +81,27 @@ func (settings config) loadPlugins(command *cobra.Command) ([]codegen.Native, er
 		return nil, err
 	}
 	defer os.RemoveAll(workspace)
-	if err := settings.initModule(workspace); err != nil {
+	host := *settings
+	host.goos, host.goarch = runtime.GOOS, runtime.GOARCH
+	host.Plugins = slices.Clone(settings.Plugins)
+	if err := host.resolvePluginVersions(command, workspace); err != nil {
 		return nil, err
 	}
-	source := pluginRegistrySource(settings.Plugins)
+	host.engineVersion = installedEngineVersion()
+	if host.engineVersion == "" && host.Build.Runtime == "" {
+		host.engineVersion, err = host.latestModuleVersion(command, workspace, engineModule)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := host.initModule(workspace); err != nil {
+		return nil, err
+	}
+	source := pluginRegistrySource(host.Plugins)
 	if err := writeNew(filepath.Join(workspace, "main.go"), 0644, source.Render); err != nil {
 		return nil, err
 	}
-	settings.goos, settings.goarch = runtime.GOOS, runtime.GOARCH
-	process := settings.goCommand(command, workspace, "run", "-mod=mod", ".")
+	process := host.goCommand(command, workspace, "run", "-mod=mod", ".")
 	process.Stdout = command.ErrOrStderr()
 	if err := process.Run(); err != nil {
 		return nil, fmt.Errorf("register native plugins: %w", err)
@@ -65,6 +117,7 @@ func (settings config) loadPlugins(command *cobra.Command) ([]codegen.Native, er
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("no native blocks registered by the configured plugins")
 	}
+	settings.Plugins, settings.engineVersion = host.Plugins, host.engineVersion
 	return entries, nil
 }
 
@@ -77,7 +130,8 @@ func stubCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			entries, err := (config{spec: project}).loadPlugins(command)
+			settings := config{spec: project}
+			entries, err := settings.loadPlugins(command)
 			if err != nil {
 				return err
 			}

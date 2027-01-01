@@ -38,5 +38,5 @@ tidy-flags = []
 # [[plugins]]
 # module = "example.org/score"
 # package = "example.org/score/register"  # defaults to module
-# version = "v1.0.0"                     # pin a version, or use a local replacement
+# version = "latest"                     # or pin a version, e.g. "v1.0.0"
 # replace = "./plugins/score"            # optional local module root
