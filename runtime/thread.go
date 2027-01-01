@@ -1,0 +1,275 @@
+package runtime
+
+import (
+	"iter"
+	"math"
+	"strings"
+	"time"
+)
+
+const (
+	maxProcedureDepth = 4096
+	warpCheckInterval = 256
+	warpTimeSlice     = 4 * time.Millisecond
+)
+
+type Thread struct {
+	World *World
+	Self  *Target
+
+	script                scriptKey
+	next                  func() (struct{}, bool)
+	stop                  func()
+	yield                 func(struct{}) bool
+	done, cancelled       bool
+	wake                  int64
+	warpDepth, warpChecks int
+	warpDeadline          time.Time
+	procedureDepth        int
+	question              *question
+	listeners             []*Thread
+	playing               func() bool
+	soundGeneration       uint64
+}
+
+type scriptStopped struct{}
+
+func (thread *Thread) resume() bool {
+	if thread.next == nil {
+		thread.next, thread.stop = iter.Pull(func(yield func(struct{}) bool) {
+			defer func() {
+				thread.yield = nil
+				if failure := recover(); failure != nil {
+					if _, stopped := failure.(scriptStopped); !stopped {
+						panic(failure)
+					}
+				}
+			}()
+			thread.yield = yield
+			thread.Self.Scripts[thread.script.index].Run(thread)
+		})
+	}
+	_, running := thread.next()
+	return running
+}
+
+func (thread *Thread) finish() {
+	thread.cancelled = true
+	if thread.World.current == thread && thread.yield != nil {
+		panic(scriptStopped{})
+	}
+}
+
+func (thread *Thread) frame() int64 {
+	if thread.Self.isController() {
+		return thread.World.controlFrame
+	}
+	return thread.World.gameFrame
+}
+
+func (thread *Thread) suspend() {
+	if thread.yield == nil || thread.World.current != thread {
+		return
+	}
+	if thread.cancelled || !thread.yield(struct{}{}) {
+		panic(scriptStopped{})
+	}
+}
+
+func (thread *Thread) Yield() {
+	thread.wake = thread.frame() + 1
+	thread.suspend()
+}
+
+func (thread *Thread) Loop() {
+	if thread.cancelled {
+		thread.finish()
+		return
+	}
+	if thread.warpDepth == 0 {
+		thread.Yield()
+		return
+	}
+	thread.warpChecks++
+	if thread.warpChecks%warpCheckInterval == 0 && time.Now().After(thread.warpDeadline) {
+		thread.Yield()
+	}
+}
+
+func (thread *Thread) EnterWarp() {
+	if thread.warpDepth == 0 {
+		thread.startWarpSlice()
+	}
+	thread.warpDepth++
+}
+
+func (thread *Thread) LeaveWarp() {
+	if thread.warpDepth > 0 {
+		thread.warpDepth--
+	}
+}
+
+func (thread *Thread) startWarpSlice() {
+	thread.warpDeadline = time.Now().Add(warpTimeSlice)
+}
+
+func (thread *Thread) EnterProcedure() {
+	if thread.procedureDepth >= maxProcedureDepth {
+		thread.finish()
+		return
+	}
+	thread.procedureDepth++
+}
+
+func (thread *Thread) LeaveProcedure() {
+	if thread.procedureDepth > 0 {
+		thread.procedureDepth--
+	}
+}
+
+func (thread *Thread) Wait(seconds float64) {
+	thread.wake = thread.frame() + framesFor(seconds)
+	thread.suspend()
+}
+
+func framesFor(seconds float64) int64 {
+	frames := math.Ceil(seconds * TicksPerSecond)
+	if !(frames >= 1) {
+		return 1
+	}
+	return int64(min(frames, float64(uint64(1)<<52)))
+}
+
+func (thread *Thread) Broadcast(name string, wait bool) {
+	listeners := thread.World.dispatch("broadcast", name, nil, true, wait)
+	if thread.cancelled {
+		thread.finish()
+	}
+	thread.waitFor(listeners)
+}
+
+func (thread *Thread) waitFor(listeners []*Thread) {
+	if len(listeners) != 0 {
+		thread.listeners = listeners
+		thread.suspend()
+	}
+}
+
+func (thread *Thread) waiting() bool {
+	for _, listener := range thread.listeners {
+		if listener != thread && !listener.done && !listener.cancelled {
+			return true
+		}
+	}
+	thread.listeners = nil
+	return false
+}
+
+func (thread *Thread) Stop(mode string) {
+	switch mode {
+	case "all":
+		thread.World.StopAll()
+		thread.finish()
+	case "this script":
+		thread.finish()
+	case "other scripts in sprite", "other scripts in stage":
+		for _, other := range thread.World.threads {
+			if other != thread && other.Self == thread.Self {
+				other.cancelled = true
+			}
+		}
+		thread.World.updateQuestion()
+	}
+}
+
+func (thread *Thread) isController() bool {
+	return thread.World.current == thread && thread.Self == thread.script.target && thread.Self.isController() && !thread.cancelled
+}
+
+func (thread *Thread) NativeStart() {
+	if thread.isController() {
+		thread.World.GreenFlag()
+		thread.finish()
+	}
+}
+
+func (thread *Thread) NativePause() {
+	if thread.isController() {
+		thread.World.Pause()
+	}
+}
+
+func (thread *Thread) NativeResume() {
+	if thread.isController() {
+		thread.World.Resume()
+	}
+}
+
+func (thread *Thread) NativeStop() {
+	if thread.isController() {
+		thread.World.StopAll()
+		thread.finish()
+	}
+}
+
+func (thread *Thread) NativeExit() {
+	if thread.isController() {
+		thread.World.Close()
+		thread.finish()
+	}
+}
+
+func (thread *Thread) Timer() float64 {
+	start := thread.World.timerStart
+	if thread.Self.isController() {
+		start = thread.World.controlStart
+	}
+	return float64(thread.frame()-start) / TicksPerSecond
+}
+
+func (thread *Thread) ResetTimer() { thread.World.resetTimer() }
+
+func (thread *Thread) Key(key string) bool {
+	key = normalizeKey(key)
+	if key != "any" {
+		return thread.World.Keys[key]
+	}
+	for _, pressed := range thread.World.Keys {
+		if pressed {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeKey(key string) string {
+	key = strings.ToLower(key)
+	switch key {
+	case " ", "spacebar", "32":
+		return "space"
+	case "arrowleft", "37":
+		return "left arrow"
+	case "arrowup", "38":
+		return "up arrow"
+	case "arrowright", "39":
+		return "right arrow"
+	case "arrowdown", "40":
+		return "down arrow"
+	case "13":
+		return "enter"
+	default:
+		return key
+	}
+}
+
+func matchEvent(event, argument, expected string) bool {
+	switch event {
+	case "key":
+		argument = normalizeKey(argument)
+		return argument == "any" || argument == expected
+	case "broadcast":
+		return strings.EqualFold(argument, expected)
+	default:
+		return argument == expected
+	}
+}
